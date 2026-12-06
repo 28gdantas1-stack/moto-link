@@ -83,6 +83,8 @@ final class Painel extends BluetoothGattCallback {
     private void zerarEtapas() {
         servicosPedidos = canalPronto = apresentacaoMarcada = apertoFeito = redeTratada = false;
         pedidosRede = 0;
+        pedidosServicos = 0;
+        h.removeCallbacks(vigiaServicos);
         reenviosWifi = 0;
         wifiEnviado = null;
         h.removeCallbacks(repedirRede);
@@ -252,15 +254,34 @@ final class Painel extends BluetoothGattCallback {
             if (g != gatt) return;
             if (status == BluetoothGatt.GATT_SUCCESS) mtu = novoMtu;
             else if (!servicosPedidos) mtu = 23;
-            if (servicosPedidos) { log("MTU = " + novoMtu + " de novo (aviso repetido do Bluetooth, ignorado)."); return; }
+            if (servicosPedidos) {
+                // alguns celulares (Xiaomi com Android 14) trocam o MTU duas vezes e jogam fora o primeiro pedido de serviços
+                log("MTU = " + novoMtu + " de novo (aviso repetido do Bluetooth)." + (canalPronto ? "" : " Pedindo os serviços de novo…"));
+                if (!canalPronto) pedirServicos(g);
+                return;
+            }
             log("MTU = " + mtu + " (status " + status + "). Procurando serviços…");
             pedirServicos(g);
         }});
     }
 
+    /** Quantas vezes pedi a lista de serviços nesta conexão. As respostas repetidas são ignoradas (canalPronto). */
+    private int pedidosServicos;
+    private final Runnable vigiaServicos = new Runnable() { @Override public void run() {
+        BluetoothGatt g = gatt;
+        if (g == null || !conectado || canalPronto) return;
+        if (pedidosServicos >= 8) { log("! O painel não mandou a lista de serviços. Desligue e ligue o Bluetooth e tente de novo."); return; }
+        log("  a lista de serviços não chegou, pedindo de novo…");
+        pedirServicos(g);
+    }};
+
     private void pedirServicos(BluetoothGatt g) {
         servicosPedidos = true;
-        g.discoverServices();
+        pedidosServicos++;
+        boolean ok = g.discoverServices();
+        if (!ok) log("  (o Bluetooth recusou o pedido de serviços agora; tento de novo)");
+        h.removeCallbacks(vigiaServicos);
+        h.postDelayed(vigiaServicos, ok ? 3000 : 600);
     }
 
     @Override public void onServicesDiscovered(final BluetoothGatt g, final int status) {
@@ -269,7 +290,7 @@ final class Painel extends BluetoothGattCallback {
             if (canalPronto) { log("  (lista de serviços repetida, ignorada)"); return; }
             for (BluetoothGattService s : g.getServices()) log("  serviço " + s.getUuid());
             BluetoothGattService s = g.getService(SERVICO);
-            if (s == null) { log("! Serviço b360 não encontrado. Esse não é o painel?"); return; }
+            if (s == null) { log("! Serviço b360 não encontrado (status " + status + "). Esse não é o painel?"); return; }
             for (UUID u : CARACS) {
                 BluetoothGattCharacteristic c = s.getCharacteristic(u);
                 if (c != null) { car = c; break; }
@@ -278,6 +299,7 @@ final class Painel extends BluetoothGattCallback {
             log("Canal: " + car.getUuid() + " propriedades 0x" + Integer.toHexString(car.getProperties()));
             if (car.getUuid().equals(CARACS[2])) log("! Este canal (b364) usa criptografia, ainda não suportada.");
             canalPronto = true;
+            h.removeCallbacks(vigiaServicos);
             g.setCharacteristicNotification(car, true);
             BluetoothGattDescriptor d = car.getDescriptor(CCCD);
             if (d == null) { log("! Sem descritor de notificação."); comecar(); return; }
