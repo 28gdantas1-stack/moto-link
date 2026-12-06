@@ -67,10 +67,19 @@ final class Rede {
     private void log(String s) { ouv.log(s); }
 
     // ---------------------------------------------------------------- grupo Wi-Fi Direct
+    /** Quando começou a criar a rede (0 = não está criando). */
+    private long criandoDesde;
+
     void criar(final int frequencia, final Pronta pronta) {
         if (p2p == null || canal == null) { log("! Este celular não tem Wi-Fi Direct."); ouv.estado("Este celular não tem Wi-Fi Direct", false); return; }
         WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
         if (wm != null && !wm.isWifiEnabled()) { log("! Ligue o Wi-Fi do celular (não precisa estar conectado em rede nenhuma)."); ouv.estado("Ligue o Wi-Fi do celular", false); return; }
+        long agora = android.os.SystemClock.uptimeMillis();
+        if (criandoDesde > 0 && agora - criandoDesde < 15000) {      // pedido repetido enquanto a rede ainda está sendo criada
+            log("  (já estou criando a rede, pedido repetido ignorado)");
+            return;
+        }
+        criandoDesde = agora;
         abrirPortas();
         registrar();
         log("Criando a rede Wi-Fi Direct" + (frequencia > 0 ? " em " + frequencia + " MHz" : " (5 GHz)") + "…");
@@ -98,6 +107,7 @@ final class Rede {
                 h.postDelayed(new Runnable() { @Override public void run() { lerGrupo(pronta, 0); } }, 1500);
             }
             @Override public void onFailure(int r) {
+                criandoDesde = 0;
                 log("! Não consegui criar a rede (código " + r + ": " + motivo(r) + ").");
                 ouv.estado("Não consegui criar o Wi-Fi para o painel", false);
             }
@@ -121,7 +131,7 @@ final class Rede {
             @Override public void onGroupInfoAvailable(final WifiP2pGroup g) {
                 if (g == null || g.getNetworkName() == null) {
                     if (tentativa < 5) h.postDelayed(new Runnable() { @Override public void run() { lerGrupo(pronta, tentativa + 1); } }, 1000);
-                    else log("! A rede foi criada mas não consegui ler o nome dela.");
+                    else { criandoDesde = 0; log("! A rede foi criada mas não consegui ler o nome dela."); }
                     return;
                 }
                 p2p.requestConnectionInfo(canal, new WifiP2pManager.ConnectionInfoListener() {
@@ -129,6 +139,7 @@ final class Rede {
                         String ip = info != null && info.groupOwnerAddress != null ? info.groupOwnerAddress.getHostAddress() : "192.168.49.1";
                         String freq = Build.VERSION.SDK_INT >= 29 ? "  frequência " + g.getFrequency() + " MHz" : "";
                         log("Rede pronta: " + g.getNetworkName() + "  senha " + g.getPassphrase() + "  IP " + ip + freq + "  interface " + g.getInterface());
+                        criandoDesde = 0;
                         pronta.rede(g.getNetworkName(), g.getPassphrase(), ip);
                     }
                 });

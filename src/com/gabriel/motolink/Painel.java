@@ -72,6 +72,33 @@ final class Painel extends BluetoothGattCallback {
     private int rodadas;
     private int mtu = 23;
     private int pedidosRede;
+    /**
+     * Etapas já feitas nesta conexão. Alguns celulares (ex.: Xiaomi com Android 14) repetem os avisos do
+     * Bluetooth (MTU, serviços, notificações); sem isso o app se apresentava duas vezes e criava a rede
+     * Wi-Fi duas vezes, e o painel ficava com a senha da primeira.
+     */
+    private boolean servicosPedidos, canalPronto, apresentacaoMarcada, apertoFeito, redeTratada;
+    private final Runnable repedirRede = new Runnable() { @Override public void run() { if (conectado()) pedirRede(); } };
+
+    private void zerarEtapas() {
+        servicosPedidos = canalPronto = apresentacaoMarcada = apertoFeito = redeTratada = false;
+        pedidosRede = 0;
+        reenviosWifi = 0;
+        wifiEnviado = null;
+        h.removeCallbacks(repedirRede);
+        h.removeCallbacks(vigiaWifi);
+    }
+
+    /** Dados do Wi-Fi mandados ao painel; se ele não disser o IP dele em 30 s, mando de novo (até 2 vezes). */
+    private byte[] wifiEnviado;
+    private int reenviosWifi;
+    private final Runnable vigiaWifi = new Runnable() { @Override public void run() {
+        if (!conectado() || wifiEnviado == null || reenviosWifi >= 2) return;
+        reenviosWifi++;
+        log("! O painel não entrou no Wi-Fi em 30 s. Mandando os dados do Wi-Fi de novo (" + reenviosWifi + "/2)…");
+        enviar(0x52, wifiEnviado, "Dados do Wi-Fi");
+        h.postDelayed(this, 30000);
+    }};
 
     // o que o painel contou de si
     boolean protocoloNovo;      // respondeu 0x58/0x59 (formato novo de navegação)
@@ -179,6 +206,8 @@ final class Painel extends BluetoothGattCallback {
         fila.clear();
         escrevendo = false;
         mtu = 23;
+        conectado = false;
+        zerarEtapas();
         gatt = d.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE);
     }
 
@@ -193,6 +222,7 @@ final class Painel extends BluetoothGattCallback {
         conectado = false;
         fila.clear();
         escrevendo = false;
+        zerarEtapas();
         ouv.estado("Desconectado", false);
     }
 
@@ -201,14 +231,17 @@ final class Painel extends BluetoothGattCallback {
         h.post(new Runnable() { @Override public void run() {
             if (g != gatt) return;
             if (novo == BluetoothProfile.STATE_CONNECTED) {
+                if (conectado) { log("Aviso de conexão repetido (ignorado)."); return; }
                 conectado = true;
+                zerarEtapas();
                 log("Conectado (status " + status + "). Pedindo MTU maior…");
                 ouv.estado("Conectado, preparando…", false);
-                if (!g.requestMtu(247)) g.discoverServices();
+                if (!g.requestMtu(247)) pedirServicos(g);
             } else if (novo == BluetoothProfile.STATE_DISCONNECTED) {
                 log("Desconectado (status " + status + ").");
                 try { g.close(); } catch (Exception ignored) {}
                 gatt = null; car = null; conectado = false;
+                zerarEtapas();
                 ouv.estado("Desconectado", false);
             }
         }});
@@ -216,14 +249,24 @@ final class Painel extends BluetoothGattCallback {
 
     @Override public void onMtuChanged(final BluetoothGatt g, final int novoMtu, final int status) {
         h.post(new Runnable() { @Override public void run() {
-            mtu = status == BluetoothGatt.GATT_SUCCESS ? novoMtu : 23;
+            if (g != gatt) return;
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = novoMtu;
+            else if (!servicosPedidos) mtu = 23;
+            if (servicosPedidos) { log("MTU = " + novoMtu + " de novo (aviso repetido do Bluetooth, ignorado)."); return; }
             log("MTU = " + mtu + " (status " + status + "). Procurando serviços…");
-            g.discoverServices();
+            pedirServicos(g);
         }});
+    }
+
+    private void pedirServicos(BluetoothGatt g) {
+        servicosPedidos = true;
+        g.discoverServices();
     }
 
     @Override public void onServicesDiscovered(final BluetoothGatt g, final int status) {
         h.post(new Runnable() { @Override public void run() {
+            if (g != gatt) return;
+            if (canalPronto) { log("  (lista de serviços repetida, ignorada)"); return; }
             for (BluetoothGattService s : g.getServices()) log("  serviço " + s.getUuid());
             BluetoothGattService s = g.getService(SERVICO);
             if (s == null) { log("! Serviço b360 não encontrado. Esse não é o painel?"); return; }
@@ -234,22 +277,38 @@ final class Painel extends BluetoothGattCallback {
             if (car == null) { log("! Característica b362/b363/b364 não encontrada."); return; }
             log("Canal: " + car.getUuid() + " propriedades 0x" + Integer.toHexString(car.getProperties()));
             if (car.getUuid().equals(CARACS[2])) log("! Este canal (b364) usa criptografia, ainda não suportada.");
+            canalPronto = true;
             g.setCharacteristicNotification(car, true);
             BluetoothGattDescriptor d = car.getDescriptor(CCCD);
             if (d == null) { log("! Sem descritor de notificação."); comecar(); return; }
             d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-            if (!g.writeDescriptor(d)) { log("! Não consegui ligar as notificações."); }
+            ligarNotificacoes(g, d, 0);
         }});
+    }
+
+    /** O Bluetooth pode estar ocupado com outra operação: tenta de novo algumas vezes antes de desistir. */
+    private void ligarNotificacoes(final BluetoothGatt g, final BluetoothGattDescriptor d, final int tentativa) {
+        if (g != gatt || apresentacaoMarcada) return;
+        if (g.writeDescriptor(d)) return;
+        if (tentativa < 5) {
+            h.postDelayed(new Runnable() { @Override public void run() { ligarNotificacoes(g, d, tentativa + 1); } }, 300);
+        } else {
+            log("! Não consegui ligar as notificações. Tentando conversar com o painel mesmo assim…");
+            comecar();
+        }
     }
 
     @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, final int status) {
         h.post(new Runnable() { @Override public void run() {
+            if (apresentacaoMarcada) { log("Notificações ligadas de novo (aviso repetido, ignorado)."); return; }
             log("Notificações ligadas (status " + status + ").");
             comecar();
         }});
     }
 
     private void comecar() {
+        if (apresentacaoMarcada) return;
+        apresentacaoMarcada = true;
         ouv.estado("Conversando com o painel…", true);
         // o Carbit espera 1 s antes de se apresentar
         h.postDelayed(new Runnable() { @Override public void run() { enviarApresentacao(); } }, 1000);
@@ -443,6 +502,8 @@ final class Painel extends BluetoothGattCallback {
 
     private void apertoAntigo(byte[] d) {
         String j = texto(d);
+        if (apertoFeito) { log("  (o painel repetiu a resposta do aperto de mão, ignorada)"); return; }
+        apertoFeito = true;
         log("  aperto de mão (formato antigo): " + j);
         ouv.estado("Painel respondeu ✓ preparando o Wi-Fi…", true);
         int funcoes = 0;
@@ -468,12 +529,15 @@ final class Painel extends BluetoothGattCallback {
         String[] nomes = {"pronta", "o celular deve entrar na rede do painel", "o celular deve criar a rede"};
         log("  status " + status + (status >= 0 && status <= 2 ? " = " + nomes[status] : status == -1 ? " = aguardando" : status == -2 ? " = falhou" : "")
                 + (freq > 0 ? "  frequência " + freq + " MHz" : ""));
+        if (redeTratada) { log("  (resposta repetida: a rede já está sendo preparada, ignorada)"); return; }
+        h.removeCallbacks(repedirRede);
         if (status == -1 && pedidosRede < 15) {
             pedidosRede++;
             log("  painel ainda não está pronto, pedindo de novo em 2 s (tentativa " + pedidosRede + ")…");
-            h.postDelayed(new Runnable() { @Override public void run() { if (conectado()) pedirRede(); } }, 2000);
+            h.postDelayed(repedirRede, 2000);
             return;
         }
+        if (status >= 0 && status <= 2) redeTratada = true;
         ouv.painelPedeRede(status, freq, j);
     }
 
@@ -483,7 +547,11 @@ final class Painel extends BluetoothGattCallback {
             org.json.JSONObject o = new org.json.JSONObject();
             o.put("ssid", ssid).put("pwd", senha).put("auth", "WPA2").put("mac", "");
             if (ip != null && !ip.isEmpty()) o.put("ip", ip);
-            enviar(0x52, o.toString().getBytes(StandardCharsets.UTF_8), "Dados do Wi-Fi");
+            wifiEnviado = o.toString().getBytes(StandardCharsets.UTF_8);
+            reenviosWifi = 0;
+            enviar(0x52, wifiEnviado, "Dados do Wi-Fi");
+            h.removeCallbacks(vigiaWifi);
+            h.postDelayed(vigiaWifi, 30000);
         } catch (Exception e) { log("! " + e); }
     }
 
@@ -493,7 +561,7 @@ final class Painel extends BluetoothGattCallback {
         try {
             org.json.JSONArray a = new org.json.JSONObject(j).optJSONArray("data");
             String ip = a != null && a.length() > 0 ? a.getJSONObject(0).optString("ip") : "";
-            if (!ip.isEmpty()) ouv.painelNaRede(ip);
+            if (!ip.isEmpty()) { h.removeCallbacks(vigiaWifi); ouv.painelNaRede(ip); }
         } catch (Exception e) { log("! Não entendi a rede do painel: " + e.getMessage()); }
     }
 
