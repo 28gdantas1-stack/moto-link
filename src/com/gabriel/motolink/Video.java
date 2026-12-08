@@ -257,10 +257,15 @@ final class Video {
             codec.releaseOutputBuffer(i, false);
             if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                 cabecalho = d;
-                log.log("Vídeo: SPS/PPS prontos (" + d.length + " bytes).");
+                log.log("Vídeo: SPS/PPS prontos (" + d.length + " bytes)" + perfil(d) + ": " + hex(d, 64));
+                diagQuadros = 0;
                 continue;
             }
             boolean chave = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+            if (diagQuadros < 3) {                     // diagnóstico: como o codificador monta os primeiros quadros
+                diagQuadros++;
+                log.log("  quadro " + diagQuadros + (chave ? " (chave)" : "") + ": " + nals(d) + " · início " + hex(d, 12));
+            }
             if (chave && cabecalho != null) {
                 byte[] j = new byte[cabecalho.length + d.length];
                 System.arraycopy(cabecalho, 0, j, 0, cabecalho.length);
@@ -283,6 +288,44 @@ final class Video {
                 fila.notifyAll();
             }
         }
+    }
+
+    private int diagQuadros;
+
+    static String hex(byte[] d, int max) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < d.length && i < max; i++) s.append(String.format("%02X ", d[i] & 0xFF));
+        if (d.length > max) s.append("…");
+        return s.toString().trim();
+    }
+
+    /** Perfil e nível do H.264, lidos do SPS (NAL 7). */
+    static String perfil(byte[] d) {
+        for (int i = 0; i + 7 < d.length; i++) {
+            if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 && (d[i + 3] & 0x1F) == 7) {
+                int p = d[i + 4] & 0xFF, c = d[i + 5] & 0xFF, n = d[i + 6] & 0xFF;
+                String nome = p == 66 ? ((c & 0x40) != 0 ? "Constrained Baseline" : "Baseline") : p == 77 ? "Main" : p == 100 ? "High" : "perfil " + p;
+                return " · " + nome + " nível " + (n / 10) + "." + (n % 10) + " (flags 0x" + Integer.toHexString(c) + ")";
+            }
+        }
+        return " · sem SPS";
+    }
+
+    /** Lista os pedaços (NAL) de um quadro: tipo(tamanho). 5 = quadro-chave, 1 = quadro normal, 6 = SEI, 7/8 = SPS/PPS, 9 = AUD. */
+    static String nals(byte[] d) {
+        StringBuilder s = new StringBuilder("NAL");
+        int ini = -1, tipo = 0, n = 0;
+        for (int i = 0; i + 3 < d.length; i++) {
+            if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) {
+                int ic = i > 0 && d[i - 1] == 0 ? i - 1 : i;
+                if (ini >= 0) { s.append(' ').append(tipo).append('(').append(ic - ini).append(')'); n++; }
+                ini = i + 3; tipo = d[i + 3] & 0x1F; i += 2;
+                if (n >= 10) { s.append(" …"); return s.toString(); }
+            }
+        }
+        if (ini >= 0) s.append(' ').append(tipo).append('(').append(d.length - ini).append(')');
+        else s.append(" sem código de início (").append(d.length).append(" bytes)");
+        return s.toString();
     }
 
     /** O painel começou a puxar: recomeça a fila num quadro-chave. */
