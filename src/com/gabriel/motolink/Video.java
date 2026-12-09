@@ -75,6 +75,8 @@ final class Video {
      * e o Android fechava o app junto. O de software roda num processo separado e não tem esse problema.
      */
     static volatile boolean software;
+    /** O modo com que este codificador foi criado. */
+    private volatile boolean swAtual;
 
     static MediaCodec novoCodificador() throws java.io.IOException {
         if (software) {
@@ -106,6 +108,7 @@ final class Video {
         f.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
         f.setInteger(MediaFormat.KEY_PRIORITY, 0);            // tempo real
+        swAtual = software;                                   // trocar o modo no meio da conexão só vale na próxima
         codec = novoCodificador();
         try {
             codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -148,7 +151,7 @@ final class Video {
             if (ultimoDesenho > 0 && agora - ultimoDesenho > 300)
                 aviso("  ⚠ celular: o desenho da imagem atrasou " + (agora - ultimoDesenho) + " ms");
             ultimoDesenho = agora;
-            if (software) {
+            if (swAtual) {
                 desenharGl();                                // modo compatível: OpenGL, sem o desenhista de telas do Android
             } else {
                 try {
