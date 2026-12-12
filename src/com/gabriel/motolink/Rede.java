@@ -16,6 +16,7 @@ import android.os.Looper;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -543,6 +544,29 @@ final class Rede {
     }
 
     // ---------------------------------------------------------------- portas TCP
+    /**
+     * Endereço do painel (aprendido quando o app se apresenta na porta 10930). As portas só aceitam
+     * conexões vindas dele: sem isso, qualquer um na mesma rede Wi-Fi poderia puxar a imagem do
+     * Android Auto (mapa, mensagens) ou derrubar a conexão do painel.
+     */
+    private volatile InetAddress painelIp;
+
+    static boolean mesmoEndereco(InetAddress a, InetAddress b) {
+        if (a == null || b == null) return false;
+        byte[] x = a.getAddress(), y = b.getAddress();
+        return java.util.Arrays.equals(ipv4(x), ipv4(y));
+    }
+
+    /** Tira o prefixo ::ffff: de um IPv4 escrito como IPv6. */
+    private static byte[] ipv4(byte[] e) {
+        if (e.length == 16) {
+            boolean mapeado = true;
+            for (int i = 0; i < 10; i++) if (e[i] != 0) mapeado = false;
+            if (mapeado && (e[10] & 0xFF) == 0xFF && (e[11] & 0xFF) == 0xFF) return java.util.Arrays.copyOfRange(e, 12, 16);
+        }
+        return e;
+    }
+
     private void abrirPortas() {
         if (ouvindo) return;
         ouvindo = true;
@@ -557,11 +581,17 @@ final class Rede {
         try {
             ServerSocket ss = new ServerSocket();
             ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(porta));
+            ss.bind(new InetSocketAddress(InetAddress.getByName("0.0.0.0"), porta));   // só IPv4: nada pela internet IPv6 do celular
             synchronized (servidores) { servidores.add(ss); }
             log("Porta " + porta + " (" + nome + ") aberta.");
             while (!ss.isClosed()) {
                 final Socket s = ss.accept();
+                if (!mesmoEndereco(s.getInetAddress(), painelIp)) {
+                    log("! Recusei uma conexão na porta " + porta + " vinda de " + s.getInetAddress().getHostAddress()
+                            + (painelIp == null ? " (ainda não sei o endereço do painel)." : " (não é o painel).") );
+                    try { s.close(); } catch (Exception ignored) {}
+                    continue;
+                }
                 log("★ Painel conectou na porta " + porta + " (" + nome + ") de " + s.getInetAddress().getHostAddress() + ":" + s.getPort());
                 final int p = porta;
                 new Thread(new Runnable() { @Override public void run() {
@@ -774,6 +804,7 @@ final class Rede {
         Socket s = new Socket();
         try {
             log("Ligando para o painel " + ip + ":10930 (tentativa " + tentativa + ")…");
+            painelIp = InetAddress.getByName(ip);
             s.connect(new InetSocketAddress(ip, 10930), 3000);
             s.setSoTimeout(4000);
             org.json.JSONObject j = new org.json.JSONObject();
@@ -811,6 +842,7 @@ final class Rede {
 
     void parar() {
         ouvindo = false;
+        painelIp = null;
         pararNm();
         midia.parar();
         synchronized (servidores) {
