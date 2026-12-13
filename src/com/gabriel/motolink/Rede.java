@@ -722,7 +722,8 @@ final class Rede {
             try {
                 org.json.JSONObject j = new org.json.JSONObject(m.texto());
                 String clientSet = j.optString("client_set", "");
-                if (!clientSet.isEmpty()) responderLicenca(j.optString("sn", ""), clientSet);
+                // o Carbit responde sempre, com ou sem client_set (sdk_communication/g$b)
+                responderLicenca(j.optString("sn", ""), clientSet.isEmpty() ? "sem client_set" : clientSet);
             } catch (Exception e) {
                 log("! Não entendi o pedido de verificação do painel: " + e.getMessage());
             }

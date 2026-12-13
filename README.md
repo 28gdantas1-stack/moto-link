@@ -19,7 +19,7 @@ O painel Carbit da Zontes aparece em pelo menos três versões. Ligue a igniçã
 | O painel mostra… | App | Pacote |
 |---|---|---|
 | Nada de especial (conecta pelo Bluetooth, nome `EC…`) | **Moto Link** | `com.gabriel.motolink` |
-| QR codes e "Please open Carbit Ride to scan QR code" | **Moto Link NM** | `com.gabriel.motolink.nm` |
+| QR codes e "Please open Carbit Ride to scan QR code" (ou "…to connect to your Android phone", versão V3.03) | **Moto Link NM** (1.2 ou mais nova) | `com.gabriel.motolink.nm` |
 | "Please open Android hotspot" com Ssid e Password | **Moto Link Hotspot** | `com.gabriel.motolink.hotspot` |
 
 Os três podem ficar instalados juntos.
@@ -27,6 +27,8 @@ Os três podem ficar instalados juntos.
 ### Moto Link NM (QR code / Wi-Fi Direct)
 
 O painel aparece no Wi-Fi Direct (por exemplo `ZT5Gf541`) e espera o celular pedir a conexão, como o Carbit faz depois de ler o QR. O app procura aparelhos com nome começando em `ZT` e conecta. Se não achar sozinho, dá para colar o link do QR da esquerda (lido com a câmera) no passo 6 da preparação. Testado num painel com QR code.
+
+Os painéis **V3.03** (versão escrita no canto da tela) pedem uma verificação de licença logo depois de conectar e só mostram a imagem depois da resposta. O Carbit responde consultando o servidor dele; sem internet, ele libera assim mesmo. O Moto Link NM 1.2 manda essa mesma liberação. Com a versão 1.0, o painel V3.03 conecta mas fica na tela do QR code.
 
 ### Moto Link Hotspot
 
