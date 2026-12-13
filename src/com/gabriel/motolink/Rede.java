@@ -718,6 +718,15 @@ final class Rede {
 
     /** Resposta a cada comando do painel. Por enquanto só o CLIENT_INFO tem conteúdo. */
     private byte[] responder(Pxc.Msg m) {
+        if (m.cmd == 0x000103E0) {                         // ECP_C2P_CHECK_SN (km/m do Carbit)
+            try {
+                org.json.JSONObject j = new org.json.JSONObject(m.texto());
+                String clientSet = j.optString("client_set", "");
+                if (!clientSet.isEmpty()) responderLicenca(j.optString("sn", ""), clientSet);
+            } catch (Exception e) {
+                log("! Não entendi o pedido de verificação do painel: " + e.getMessage());
+            }
+        }
         if (m.cmd == 0x00010450) {                         // painel pede a hora (km/n0 do Carbit)
             try {
                 java.util.TimeZone tz = java.util.TimeZone.getDefault();
@@ -778,6 +787,32 @@ final class Rede {
                 log("  [P2C] falhou ao avisar: " + e.getMessage());
             }
         }}, "p2c-estado").start();
+    }
+
+    /**
+     * Painéis mais novos (V3.03, sistema 0.9.23) mandam "client_set" junto com o número de série e só
+     * mostram a imagem depois que o celular responde a verificação da licença. O Carbit consulta o
+     * servidor dele e responde pelo canal P2C com 0x000201C0 (classe mm/n, chamada em sdk_communication/g$b).
+     * Sem internet o Carbit responde isOk=true com o erro -100 "Network Not Available", e o painel
+     * aceita. O Moto Link manda essa mesma resposta, sem falar com servidor nenhum.
+     */
+    private void responderLicenca(final String sn, final String clientSet) {
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                OutputStream o = saidaP2C;
+                for (int i = 0; o == null && i < 30; i++) { Thread.sleep(100); o = saidaP2C; }
+                if (o == null) { log("! [P2C] canal fechado; não consegui responder a verificação do painel."); return; }
+                org.json.JSONObject j = new org.json.JSONObject();
+                j.put("isOk", true);
+                j.put("errCode", -100);
+                j.put("errMsg", "Network Not Available");
+                j.put("id", sn);
+                synchronized (o) { Pxc.enviar(o, 0x000201C0, j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+                log("  [P2C] → 0x000201C0 verificação do painel (" + clientSet + ") liberada " + j);
+            } catch (Exception e) {
+                log("! [P2C] falhou ao responder a verificação: " + e.getMessage());
+            }
+        }}, "p2c-licenca").start();
     }
 
     // ---------------------------------------------------------------- apresentação na porta 10930 do painel
