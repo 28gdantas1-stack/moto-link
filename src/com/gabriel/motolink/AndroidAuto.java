@@ -91,6 +91,28 @@ final class AndroidAuto {
 
     static final String PACOTE_AA = "com.google.android.projection.gearhead";
 
+    /**
+     * O servidor da unidade principal está ligado agora? Em vez de conectar nele (o que abre uma sessão no
+     * Android Auto), tenta ocupar a porta 5277 por um instante: se ela já está em uso, o servidor está ligado.
+     * null = não deu para saber.
+     */
+    static Boolean servidorLigadoAgora() {
+        java.net.ServerSocket s = null;
+        try {
+            s = new java.net.ServerSocket();
+            s.setReuseAddress(false);
+            s.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 5277));
+            return false;
+        } catch (java.net.BindException e) {
+            String m = String.valueOf(e.getMessage());
+            return m.contains("EADDRINUSE") || m.toLowerCase(java.util.Locale.ROOT).contains("in use") ? Boolean.TRUE : null;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (s != null) try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
     /** Abre as configurações do Android Auto (onde fica o modo desenvolvedor e o servidor). */
     static boolean abrirConfigDoAA(Context c) {
         String[] telas = {

@@ -62,6 +62,8 @@ public class MainActivity extends Activity implements Sessao.Tela {
     private boolean guiaAberto, aaInstalado, carbitInstalado;
 
     private Estilo.LinhaStatus stMoto, stAA;
+    private TextView linkAuto;
+    private volatile Boolean servidorAA;
     private TextView detalhe, btConectar, dicaAA;
     private LinearLayout cartaoAA, cartaoSemAA;
     private TextureView telaAA;
@@ -83,6 +85,26 @@ public class MainActivity extends Activity implements Sessao.Tela {
         montarTela();
         respeitarBarras();
         sessao.mostrarEm(this);
+        verLembrete(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        verLembrete(i);
+    }
+
+    /** Veio do lembrete "Ligue o servidor do Android Auto": abre direto a tela certa. */
+    private void verLembrete(Intent i) {
+        if (i == null || !i.getBooleanExtra(Lembrete.ABRIR_AA, false)) return;
+        i.removeExtra(Lembrete.ABRIR_AA);
+        Lembrete.tirarServidor(this);
+        abrirServidorAA();
+    }
+
+    private void abrirServidorAA() {
+        if (AndroidAuto.abrirConfigDoAA(this)) AndroidAuto.dica(getApplicationContext());
+        else toastLongo("Não consegui abrir o Android Auto. Ele está instalado?");
     }
 
     private int dp(float v) { return Estilo.dp(this, v); }
@@ -124,7 +146,8 @@ public class MainActivity extends Activity implements Sessao.Tela {
         titulo.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         nomes.addView(titulo);
         TextView sub = Estilo.texto(this, Variante.HOTSPOT ? "Android Auto nos painéis Zontes que pedem o hotspot do celular"
-                : Variante.NM ? "Android Auto nos painéis Zontes com QR code ou hotspot" : "Android Auto no painel da sua Zontes", 14, Estilo.TEXTO2, false);
+                : Variante.NM ? "Android Auto nos painéis Zontes com QR code ou hotspot"
+                : "Android Auto no painel da sua Zontes · todos os painéis Carbit", 14, Estilo.TEXTO2, false);
         sub.setPadding(0, dp(2), 0, 0);
         nomes.addView(sub);
         cab.addView(nomes, new LinearLayout.LayoutParams(0, -2, 1));
@@ -171,7 +194,26 @@ public class MainActivity extends Activity implements Sessao.Tela {
                 atualizar();
             }
         });
-        col.addView(btConectar, margem(0, 18));
+        col.addView(btConectar, margem(0, 6));
+        linkAuto = Estilo.link(this, "", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean liga = !Espera.ligada(MainActivity.this);
+                if (liga && !pedirPermissoes()) return;
+                sessao.automatico(liga);
+                toastLongo(liga ? "Pronto: quando você ligar a moto, o Moto Link conecta sozinho, sem abrir o app."
+                        : "Conexão automática desligada. Toque em Conectar à moto quando for andar.");
+                atualizar();
+            }
+        });
+        linkAuto.setGravity(Gravity.CENTER);
+        if (Variante.TIPO != 0) linkAuto.setVisibility(View.GONE);
+        col.addView(linkAuto, margem(0, 12));
+        stAA.setClickable(true);
+        stAA.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (Boolean.FALSE.equals(servidorAA) || sessao.aa.servidorDesligado()) abrirServidorAA();
+            }
+        });
 
         // ---- Android Auto no painel: prévia que dá para tocar
         cartaoAA = new LinearLayout(this);
@@ -310,7 +352,8 @@ public class MainActivity extends Activity implements Sessao.Tela {
         subGuia.setPadding(0, dp(4), 0, dp(6));
         cartaoGuia.addView(subGuia);
 
-        pPermissoes = new Estilo.Passo(this, 1, Variante.NM ? "Wi-Fi e dispositivos próximos" : "Bluetooth e Wi-Fi",
+        pPermissoes = new Estilo.Passo(this, 1, Variante.NM ? "Wi-Fi e dispositivos próximos"
+                : "Bluetooth, Wi-Fi e dispositivos próximos",
                 "Para achar o painel e criar a conexão com ele.", "Permitir", new View.OnClickListener() {
             @Override public void onClick(View v) { resolverConexao(); }
         });
@@ -348,7 +391,7 @@ public class MainActivity extends Activity implements Sessao.Tela {
                 @Override public void onClick(View v) { abrirHotspot(); }
             });
             cartaoGuia.addView(pQr);
-        } else if (Variante.NM) {
+        } else {
             pQr = new Estilo.Passo(this, 6, "QR code do painel (opcional)",
                     "", "Colar", new View.OnClickListener() {
                 @Override public void onClick(View v) { colarQr(); }
@@ -381,6 +424,29 @@ public class MainActivity extends Activity implements Sessao.Tela {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         Estilo.cartao(this, c);
+        if (Variante.TIPO == 0) {
+            bloco(c, "Toda vez que for andar",
+                    "1.  Ligue a ignição da moto.\n"
+                    + "2.  Com a conexão automática ligada, não precisa nem abrir o app: em uns 20 segundos o Android Auto aparece no painel. "
+                    + "Sem ela, abra o Moto Link e toque em Conectar à moto.\n"
+                    + "3.  Pode guardar o celular. A bolinha flutuante mantém tudo funcionando.\n"
+                    + "4.  Desligou a moto: o app volta sozinho a esperar a próxima vez.");
+            bloco(c, "Um app para todos os painéis",
+                    "O Moto Link procura o painel de três jeitos ao mesmo tempo e usa o que achar primeiro:\n"
+                    + "•  Painel que conecta pelo Bluetooth (a GK 350, por exemplo): não precisa fazer nada.\n"
+                    + "•  Painel com QR code (\"Please open Carbit Ride…\"): também não precisa fazer nada, o app acha pelo Wi-Fi Direct. "
+                    + "Não precisa ler o QR.\n"
+                    + "•  Painel que pede o hotspot (\"Please open Android hotspot\", com Ssid e Password): veja o bloco abaixo.\n"
+                    + "Depois da primeira vez, o app lembra qual é o painel da sua moto e começa por ele.");
+            bloco(c, "Painel que pede o hotspot do celular",
+                    "Uma vez só: abra o Roteador Wi-Fi (Ponto de acesso) do celular e coloque exatamente o mesmo nome (Ssid) e a mesma "
+                    + "senha (Password) que aparecem no painel. Se o painel não entrar, mude a faixa do hotspot para 2,4 GHz.\n"
+                    + "Toda vez que for andar: ligue a moto e ligue o hotspot pelo atalho da barra de notificações. "
+                    + "Com a conexão automática, ligar o hotspot já basta: o app percebe e conecta sozinho.");
+            c.addView(Estilo.link(this, "Abrir configurações do hotspot", new View.OnClickListener() {
+                @Override public void onClick(View v) { abrirHotspot(); }
+            }));
+        } else
         bloco(c, "Toda vez que for andar",
                 (Variante.HOTSPOT ? "1.  Ligue a ignição da moto e o hotspot do celular.\n"
                  : Variante.NM ? "1.  Ligue a ignição da moto. O painel mostra a tela com os QR codes.\n"
@@ -388,7 +454,7 @@ public class MainActivity extends Activity implements Sessao.Tela {
                 + "2.  Abra o " + Variante.NOME + " e toque em Conectar à moto.\n"
                 + "3.  Em uns 15 segundos o Android Auto aparece no painel.\n"
                 + "4.  Pode guardar o celular. A bolinha flutuante mantém tudo funcionando.");
-        if (Variante.NM) {
+        if (Variante.TIPO == 1) {
             bloco(c, "Painel que pede o hotspot do celular",
                     "Se o painel mostra \"Please open Android hotspot\" com Ssid e Password: no celular, abra o Roteador Wi-Fi "
                     + "(Ponto de acesso), coloque exatamente o mesmo nome e a mesma senha que aparecem no painel e ligue. "
@@ -400,14 +466,18 @@ public class MainActivity extends Activity implements Sessao.Tela {
         }
         bloco(c, "Depois de reiniciar o celular",
                 "O Android Auto desliga o servidor dele quando o celular reinicia ou o app atualiza. "
-                + "O " + Variante.NOME + " percebe e abre a tela certa: toque em ⋮ (no alto, à direita) → "
-                + "\"Iniciar servidor da unidade principal\". Ele conecta sozinho em seguida.");
+                + "O " + Variante.NOME + " avisa com uma notificação: toque nela e depois em ⋮ (no alto, à direita) → "
+                + "\"Iniciar servidor da unidade principal\". Dá para fazer em casa, antes de sair. "
+                + "Aqui na tela, a linha Android Auto mostra se o servidor está ligado; tocar nela abre a tela certa.");
         bloco(c, "Para mexer no Android Auto",
                 "O painel da moto não tem toque. Use a imagem aqui no app (ou Tela cheia) como se fosse o painel. "
                 + "O 🎤 chama o Google Assistente e o ◀ volta.\n"
                 + "O som e a voz da navegação saem pelo celular ou pelo intercomunicador do capacete.");
         bloco(c, "Se algo não funcionar",
-                (Variante.NM
+                (Variante.TIPO == 0
+                    ? "•  Não acha o painel: confira se a ignição, o Bluetooth e o Wi-Fi estão ligados e se o Carbit está fechado. "
+                      + "Se continuar, leia o QR code do painel com a câmera, copie o link e toque em Colar no passo 6.\n"
+                    : Variante.NM
                     ? "•  Não acha o painel: confira se a ignição e o Wi-Fi estão ligados, se o painel está na tela dos QR codes e se o Carbit está fechado. "
                       + "Se continuar, leia o QR da esquerda com a câmera, copie o link e toque em Colar no passo 6. "
                       + "Se o painel pede o hotspot do celular, veja o bloco sobre o hotspot acima.\n"
@@ -506,7 +576,8 @@ public class MainActivity extends Activity implements Sessao.Tela {
             pQr.acao.setText(qr ? "Trocar" : "Colar");
             pQr.explicacao.setText(qr ? "Painel " + nomeQr + " guardado."
                     : (nomeQr != null ? "O app achou o painel " + nomeQr + " sozinho. " : "O app acha o painel sozinho. ")
-                      + "Se não achar: leia o QR da esquerda do painel com a câmera, copie o link e toque em Colar.");
+                      + (Variante.NM ? "Se não achar: leia o QR da esquerda do painel com a câmera, copie o link e toque em Colar."
+                         : "Se não achar: leia o QR code do painel com a câmera, copie o link e toque em Colar."));
         }
 
         boolean pronto = conexao && bateria && bolha && aaInstalado && dev;
@@ -605,6 +676,10 @@ public class MainActivity extends Activity implements Sessao.Tela {
         @Override public void run() {
             atualizar();
             if (++tiques % 4 == 0) atualizarGuia();
+            if (tiques % 6 == 1 && !sessao.aa.temVideo()) {      // a cada ~4 s: o servidor do AA está ligado?
+                servidorAA = AndroidAuto.servidorLigadoAgora();
+                if (Boolean.TRUE.equals(servidorAA)) Lembrete.tirarServidor(MainActivity.this);
+            }
             h.postDelayed(this, 700);
         }
     };
@@ -613,20 +688,26 @@ public class MainActivity extends Activity implements Sessao.Tela {
         boolean ativa = sessao.ativa(), imagem = sessao.rede.midia.transmitindo();
         AndroidAuto aa = sessao.aa;
 
+        boolean esperando = !ativa && sessao.espera.ativa();
         if (imagem) stMoto.mostrar("Conectado", Estilo.VERDE);
         else if (ativa) stMoto.mostrar("Conectando…", Estilo.AMARELO);
+        else if (esperando) stMoto.mostrar("Esperando a moto", Estilo.TEXTO2);
         else stMoto.mostrar("Desconectado", Estilo.TEXTO3);
 
         if (aa.temVideo()) stAA.mostrar("No painel", Estilo.VERDE);
         else if (aa.ligado()) stAA.mostrar("Iniciando…", Estilo.AMARELO);
-        else if (aa.servidorDesligado()) stAA.mostrar("Servidor desligado", Estilo.VERMELHO);
+        else if (aa.servidorDesligado() || Boolean.FALSE.equals(servidorAA)) stAA.mostrar("Servidor desligado ›", Estilo.VERMELHO);
+        else if (Boolean.TRUE.equals(servidorAA)) stAA.mostrar("Servidor ligado", Estilo.VERDE);
         else stAA.mostrar("Desligado", Estilo.TEXTO3);
 
-        String d = ativa && !imagem ? sessao.estadoTexto() : "";
+        String d = (ativa && !imagem) || esperando ? sessao.estadoTexto() : "";
         detalhe.setText(d);
         detalhe.setVisibility(d.isEmpty() ? View.GONE : View.VISIBLE);
 
         btConectar.setText(ativa ? "Desconectar" : "Conectar à moto");
+        if (linkAuto != null) linkAuto.setText(Espera.ligada(this)
+                ? "✓ Conecta sozinho quando você liga a moto · desligar"
+                : "Conectar sozinho quando eu ligar a moto · ligar");
         if (ativa) Estilo.corDoBotao(btConectar, Estilo.CARTAO2, Estilo.VERMELHO);
         else Estilo.corDoBotao(btConectar, Estilo.VERDE, 0xFF000000);
 
@@ -674,6 +755,8 @@ public class MainActivity extends Activity implements Sessao.Tela {
         naFrente = true;
         verPacotes();
         atualizarGuia();
+        if (Variante.TIPO == 0 && Espera.ligada(this) && !sessao.ativa() && !sessao.espera.ativa() && temPermissoes())
+            sessao.espera.comecar(false);
         if (superficieAA != null) sessao.aa.mostrarPrevia(this, superficieAA, telaAA.getWidth(), telaAA.getHeight());
         h.post(tique);
     }

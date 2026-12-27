@@ -3,8 +3,10 @@ package com.gabriel.motolink;
 /**
  * Qual app está sendo montado (o build.py troca TIPO e VERSAO num arquivo gerado).
  *
- * 0 · Moto Link: painéis que se anunciam pelo Bluetooth ("EC…") e entram no Wi-Fi Direct criado pelo celular
- *     (GK 350 do Gabriel).
+ * 0 · Moto Link (2.0+): um app para todos os painéis. Procura ao mesmo tempo pelo Bluetooth ("EC…", o celular cria
+ *     o Wi-Fi Direct, como na GK 350 do Gabriel), pelo Wi-Fi Direct ("ZT…", painéis com QR code) e no hotspot do
+ *     celular; usa o que achar primeiro. Tem a conexão automática (Espera).
+ *     Os tipos 1 e 2 abaixo eram apps separados até a 2.0 e continuam montáveis.
  * 1 · Moto Link NM: painéis que mostram QR code e se conectam por Wi-Fi Direct ("ZT5G…"); o celular acha o painel
  *     na lista de aparelhos Wi-Fi Direct e pede para conectar, como o Carbit faz depois de ler o QR.
  * 2 · Moto Link Hotspot: painéis que pedem o hotspot do celular ("Please open Android hotspot"); o painel entra

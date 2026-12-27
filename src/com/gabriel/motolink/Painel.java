@@ -45,6 +45,10 @@ final class Painel extends BluetoothGattCallback {
         void painelPedeRede(int status, int frequencia, String json);
         /** O painel entrou na rede e informou o IP dele (0x53). */
         void painelNaRede(String ip);
+        /** Achei um painel pelo Bluetooth ("EC…"): as outras buscas podem parar. */
+        default void achouPeloBluetooth() {}
+        /** Achei um painel pelo Wi-Fi ("wifi" = Wi-Fi Direct, "hotspot" = no hotspot do celular). */
+        default void achouPeloWifi(String como) {}
     }
 
     static final UUID SERVICO = UUID.fromString("0000b360-d6d8-c7ec-bdf0-eab1bfc6bcbc");
@@ -186,8 +190,10 @@ final class Painel extends BluetoothGattCallback {
             boolean tem6967 = uuids != null && uuids.contains(UUID_6967);
             String mac = r.getDevice().getAddress();
             boolean ehOUltimo = mac.equals(prefs.getString("mac", "-"));
-            if ((nome != null && nome.startsWith("EC")) || temB360 || tem6967 || ehOUltimo) {
+            boolean ehZt = nome != null && nome.toUpperCase(Locale.ROOT).startsWith("ZT");   // painel de QR code: vai pelo Wi-Fi
+            if (!ehZt && ((nome != null && nome.startsWith("EC")) || temB360 || tem6967 || ehOUltimo)) {
                 pararBusca();
+                ouv.achouPeloBluetooth();
                 log("Achei: " + (nome == null ? "(sem nome)" : nome) + " " + mac + " sinal " + r.getRssi() + " dBm");
                 if (rec != null) log("  anúncio: " + Quadro.hex(rec.getBytes()));
                 h.post(new Runnable() { @Override public void run() { conectar(r.getDevice()); } });
@@ -211,6 +217,58 @@ final class Painel extends BluetoothGattCallback {
         conectado = false;
         zerarEtapas();
         gatt = d.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE);
+    }
+
+    /** Para de procurar (outra busca achou o painel), sem mexer numa conexão que já exista. */
+    void pararDeProcurar() {
+        insistir = false;
+        pararBusca();
+    }
+
+    // ---------------------------------------------------------------- espera: a moto ligou?
+    /*
+     * Com a conexão automática ligada, o app fica esperando a moto. A busca é a de baixo consumo, com filtro
+     * (o próprio chip do Bluetooth confere os anúncios, e o Android entrega o resultado mesmo com a tela
+     * apagada): os painéis "EC…" anunciam o serviço 0x6967; o último painel usado também vale pelo endereço.
+     */
+    private ScanCallback espia;
+
+    void esperarAnuncio(final Runnable aoVer) {
+        pararEspera();
+        BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
+        if (ad == null || !ad.isEnabled() || ad.getBluetoothLeScanner() == null) return;
+        java.util.List<android.bluetooth.le.ScanFilter> filtros = new java.util.ArrayList<>();
+        filtros.add(new android.bluetooth.le.ScanFilter.Builder().setServiceUuid(UUID_6967).build());
+        String ultimo = prefs.getString("mac", "");
+        if (BluetoothAdapter.checkBluetoothAddress(ultimo))
+            filtros.add(new android.bluetooth.le.ScanFilter.Builder().setDeviceAddress(ultimo).build());
+        ScanSettings cfg = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build();
+        espia = new ScanCallback() {
+            @Override public void onScanResult(int tipo, ScanResult r) {
+                ScanRecord rec = r.getScanRecord();
+                String nome = rec != null ? rec.getDeviceName() : null;
+                if (nome != null && nome.toUpperCase(Locale.ROOT).startsWith("ZT")) return;
+                h.post(aoVer);
+            }
+            @Override public void onScanFailed(int erro) { log("! A espera pelo Bluetooth falhou (código " + erro + ")."); }
+        };
+        try {
+            ad.getBluetoothLeScanner().startScan(filtros, cfg, espia);
+        } catch (Exception e) {
+            log("! Não consegui esperar a moto pelo Bluetooth: " + e.getMessage());
+            espia = null;
+        }
+    }
+
+    void pararEspera() {
+        if (espia == null) return;
+        try {
+            BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
+            if (ad != null && ad.getBluetoothLeScanner() != null) ad.getBluetoothLeScanner().stopScan(espia);
+        } catch (Exception ignored) {}
+        espia = null;
     }
 
     void desconectar() {

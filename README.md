@@ -14,11 +14,13 @@ O Moto Link conecta o celular direto no painel da moto (o mesmo painel que usa o
 
 ## Qual app usar
 
-O painel Carbit da Zontes aparece em pelo menos três versões. Ligue a ignição e veja a tela do painel:
+Desde a **2.0**, o **Moto Link** (`com.gabriel.motolink`) funciona em todos os painéis abaixo: procura pelo Bluetooth, pelo Wi-Fi Direct e no hotspot ao mesmo tempo e usa o que achar primeiro. Ele também conecta sozinho quando a moto liga (dá para desligar isso na tela inicial) e avisa por notificação quando o servidor do Android Auto está desligado (depois de reiniciar o celular). Nos painéis que pedem o hotspot, basta ligar o hotspot: o app percebe e conecta.
+
+O painel Carbit da Zontes aparece em pelo menos três versões. Os apps antigos, um para cada versão, continuam aqui:
 
 | O painel mostra… | App | Pacote |
 |---|---|---|
-| Nada de especial (conecta pelo Bluetooth, nome `EC…`) | **Moto Link** | `com.gabriel.motolink` |
+| Nada de especial (conecta pelo Bluetooth, nome `EC…`) | **Moto Link** (1.0.x) | `com.gabriel.motolink` |
 | QR codes e "Please open Carbit Ride to scan QR code" (ou "…to connect to your Android phone", versão V3.03) | **Moto Link NM** (1.2 ou mais nova) | `com.gabriel.motolink.nm` |
 | "Please open Android hotspot" com Ssid e Password | **Moto Link Hotspot** | `com.gabriel.motolink.hotspot` |
 

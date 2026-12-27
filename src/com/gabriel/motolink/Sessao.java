@@ -37,7 +37,11 @@ final class Sessao implements Painel.Ouvinte {
     final Rede rede;
     final Bolha bolha;
     final AndroidAuto aa;
+    final Espera espera;
     private volatile boolean ativa;
+    /** Por onde o painel desta conexão foi achado: bluetooth, wifi ou hotspot (null = ainda procurando). */
+    private volatile String comoAchou;
+    private long inicioConexao;
 
     /** O usuário mandou conectar e ainda não desconectou. */
     boolean ativa() { return ativa; }
@@ -64,7 +68,9 @@ final class Sessao implements Painel.Ouvinte {
             @Override public void log(String s) { Sessao.this.log(s); }
             @Override public void estado(String s, boolean ok) { Sessao.this.estado(s, ok); }
         });
+        espera = new Espera(app, this);
         rede.aoComecarVideo = new Runnable() { @Override public void run() {
+            Espera.lembrarTipo(ctx, comoAchou);        // da próxima vez, começa procurando por aqui
             if (!aa.ligado()) aa.conectar();          // painel pronto: tenta pôr o Android Auto nele
         }};
         log(Variante.NOME + " v" + VERSAO + " · Android " + Build.VERSION.RELEASE + " · " + Build.MODEL);
@@ -283,11 +289,18 @@ final class Sessao implements Painel.Ouvinte {
 
     // ---------------------------------------------------------------- ações
     void conectar() {
+        espera.parar();
         ativa = true;
+        comoAchou = null;
+        inicioConexao = System.currentTimeMillis();
         Servico.ligar(ctx);
         situacaoDaBateria();
         vigiar();
-        if (Variante.NM) {
+        h.removeCallbacks(vigiaPainel);
+        h.postDelayed(vigiaPainel, 20_000);
+        if (Variante.TIPO == 0) {
+            procurarEmTodos();
+        } else if (Variante.NM) {
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.NEARBY_WIFI_DEVICES") != PackageManager.PERMISSION_GRANTED) {
                 log("! Falta a permissão de dispositivos próximos (Wi-Fi). Abra o app e aceite.");
                 estado("Falta a permissão de dispositivos próximos", false);
@@ -300,6 +313,122 @@ final class Sessao implements Painel.Ouvinte {
         }
     }
 
+    // ---------------------------------------------------------------- um app para todos os painéis
+    /*
+     * Os painéis Carbit da Zontes aparecem de três jeitos: pelo Bluetooth ("EC…", o celular cria o Wi-Fi Direct),
+     * como aparelho Wi-Fi Direct ("ZT…", painéis com QR code) ou entrando no hotspot do celular. O app procura
+     * pelos três ao mesmo tempo; quem achar primeiro ganha e as outras buscas param. Se já sabe qual é o desta
+     * moto, começa por ele e só liga as outras buscas 20 s depois (assim não pega o painel da moto do lado).
+     */
+    private final Runnable buscaBluetooth = new Runnable() { @Override public void run() {
+        if (ativa && comoAchou == null) painel.procurar();
+    }};
+    private final Runnable buscaWifi = new Runnable() { @Override public void run() {
+        if (!ativa || comoAchou != null) return;
+        android.content.SharedPreferences q = ctx.getSharedPreferences("painel_nm", Context.MODE_PRIVATE);
+        rede.entrarNoPainel(q.getString("nome", null), q.getString("mac", null));
+    }};
+
+    /** O app já tem as permissões do Bluetooth para procurar o painel sozinho? */
+    boolean podeProcurar() {
+        if (Build.VERSION.SDK_INT >= 31)
+            return ctx.checkSelfPermission("android.permission.BLUETOOTH_SCAN") == PackageManager.PERMISSION_GRANTED
+                    && ctx.checkSelfPermission("android.permission.BLUETOOTH_CONNECT") == PackageManager.PERMISSION_GRANTED;
+        return ctx.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    boolean temPermissaoWifi() {
+        return Build.VERSION.SDK_INT < 33
+                || ctx.checkSelfPermission("android.permission.NEARBY_WIFI_DEVICES") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void procurarEmTodos() {
+        h.removeCallbacks(buscaBluetooth);
+        h.removeCallbacks(buscaWifi);
+        boolean wifiOk = temPermissaoWifi();
+        String tipo = Espera.tipo(ctx);
+        log("Procurando o painel pelo Bluetooth, Wi-Fi Direct e hotspot"
+                + (tipo == null ? "" : " (primeiro pelo " + Espera.nomeTipo(tipo) + ", que funcionou da última vez)") + "…");
+        if (!wifiOk) log("! Sem a permissão de dispositivos próximos: procuro só pelo Bluetooth.");
+        if ("bluetooth".equals(tipo)) {
+            h.post(buscaBluetooth);
+            if (wifiOk) h.postDelayed(buscaWifi, 20_000);
+        } else if (tipo != null && wifiOk) {
+            h.post(buscaWifi);
+            h.postDelayed(buscaBluetooth, 20_000);
+        } else {
+            h.post(buscaBluetooth);
+            if (wifiOk) h.post(buscaWifi);
+        }
+    }
+
+    @Override public void achouPeloBluetooth() {
+        if (Variante.TIPO != 0) return;
+        h.post(new Runnable() { @Override public void run() {
+            if (comoAchou != null) return;
+            comoAchou = "bluetooth";
+            h.removeCallbacks(buscaWifi);
+            rede.pararBuscaWifi();
+        }});
+    }
+
+    @Override public void achouPeloWifi(final String como) {
+        if (Variante.TIPO != 0) return;
+        h.post(new Runnable() { @Override public void run() {
+            if (comoAchou != null) return;
+            comoAchou = como;
+            h.removeCallbacks(buscaBluetooth);
+            painel.pararDeProcurar();
+            log("  (parei a busca pelo Bluetooth)");
+        }});
+    }
+
+    /** A espera viu a moto ligar: avisa se falta o servidor do Android Auto e conecta. */
+    void motoLigou(String como) {
+        log("★ A moto ligou (vi o painel pelo " + como + "). Conectando sozinho…");
+        Boolean servidor = AndroidAuto.servidorLigadoAgora();
+        if (Boolean.FALSE.equals(servidor) && Lembrete.aaPreparado(ctx))
+            Lembrete.servidorDesligado(ctx, "A moto ligou: falta o servidor do Android Auto",
+                    "Toque aqui e depois em ⋮ → \"Iniciar servidor da unidade principal\". O Moto Link põe o Android Auto no painel sozinho.");
+        conectar();
+    }
+
+    /**
+     * Com a conexão automática: se o painel some por mais de 2 min e meio (moto desligada), encerra a conexão
+     * e volta a esperar a moto, gastando pouco. Também tira o lembrete do servidor quando o AA aparece.
+     */
+    private final Runnable vigiaPainel = new Runnable() { @Override public void run() {
+        if (!ativa) return;
+        if (aa.temVideo()) Lembrete.tirarServidor(ctx);
+        long ultimo = Math.max(inicioConexao, rede.ultimoSinal());
+        if (Espera.ligada(ctx) && System.currentTimeMillis() - ultimo > 150_000) {
+            log("O painel não aparece há mais de 2 minutos (moto desligada?). Volto a esperar a moto.");
+            encerrar();
+            espera.comecar(false);
+            return;
+        }
+        h.postDelayed(this, 20_000);
+    }};
+
+    private void encerrar() {
+        ativa = false;
+        h.removeCallbacks(buscaBluetooth);
+        h.removeCallbacks(buscaWifi);
+        h.removeCallbacks(vigiaPainel);
+        bolha.esconder();
+        aa.parar();
+        painel.desconectar();
+        rede.parar();
+    }
+
+    /** Ligou ou desligou a conexão automática na tela. */
+    void automatico(boolean ligada) {
+        Espera.ligar(ctx, ligada);
+        log("Conexão automática " + (ligada ? "ligada." : "desligada."));
+        if (ligada) { if (!ativa) espera.comecar(false); }
+        else { espera.parar(); if (!ativa) { Servico.desligar(ctx); estado("Desconectado", false); } }
+    }
+
     // ---------------------------------------------------------------- QR code do painel (Moto Link NM)
     /** Lê o link do QR do painel (http://www.carbit.com.cn/...?name=ZT5Gf541&mac=...) e guarda nome e endereço. */
     String guardarQr(String link) {
@@ -307,7 +436,7 @@ final class Sessao implements Painel.Ouvinte {
         link = link.trim();
         int q = link.indexOf('?');
         if (!link.contains("carbit.com.cn") || q < 0) return null;
-        String nome = null, mac = null;
+        String nome = null, mac = null, bm = null;
         for (String par : link.substring(q + 1).split("&")) {
             int e = par.indexOf('=');
             if (e <= 0) continue;
@@ -315,6 +444,14 @@ final class Sessao implements Painel.Ouvinte {
             try { v = java.net.URLDecoder.decode(par.substring(e + 1), "UTF-8"); } catch (Exception x) { v = par.substring(e + 1); }
             if (k.equals("name")) nome = v;
             else if (k.equals("mac")) mac = v;
+            else if (k.equals("bm")) bm = v;
+        }
+        if (nome == null && mac == null && bm != null && android.bluetooth.BluetoothAdapter.checkBluetoothAddress(bm.toUpperCase(Locale.ROOT))) {
+            // QR dos painéis "EC…" (action=128): traz o endereço Bluetooth do painel
+            ctx.getSharedPreferences("painel", Context.MODE_PRIVATE).edit().putString("mac", bm.toUpperCase(Locale.ROOT)).putBoolean("qr", true).apply();
+            Espera.lembrarTipo(ctx, "bluetooth");
+            log("QR do painel guardado: Bluetooth " + bm);
+            return "Bluetooth " + bm;
         }
         if (nome == null && mac == null) return null;
         ctx.getSharedPreferences("painel_nm", Context.MODE_PRIVATE).edit().putString("nome", nome).putString("mac", mac).apply();
@@ -326,11 +463,17 @@ final class Sessao implements Painel.Ouvinte {
     String painelGuardado() {
         android.content.SharedPreferences q = ctx.getSharedPreferences("painel_nm", Context.MODE_PRIVATE);
         String n = q.getString("nome", null);
-        return n != null ? n : q.getString("ultimoNome", null);
+        if (n == null) n = q.getString("ultimoNome", null);
+        if (n == null) {
+            String bt = ctx.getSharedPreferences("painel", Context.MODE_PRIVATE).getString("mac", null);
+            if (bt != null) n = "Bluetooth " + bt;
+        }
+        return n;
     }
 
     boolean qrGuardado() {
-        return ctx.getSharedPreferences("painel_nm", Context.MODE_PRIVATE).getString("nome", null) != null;
+        return ctx.getSharedPreferences("painel_nm", Context.MODE_PRIVATE).getString("nome", null) != null
+                || ctx.getSharedPreferences("painel", Context.MODE_PRIVATE).getBoolean("qr", false);
     }
 
     /** Diz como o Android está tratando o app (economia de bateria, restrições, grupo de espera). */
@@ -382,14 +525,13 @@ final class Sessao implements Painel.Ouvinte {
     }
 
     void desconectar() {
-        ativa = false;
-        bolha.esconder();
-        aa.parar();
-        painel.desconectar();
-        rede.parar();
+        boolean estava = ativa;
+        encerrar();
+        espera.parar();
         Servico.desligar(ctx);
         estado("Desconectado", false);
         log("Desconectado pelo botão.");
+        if (estava && Espera.ligada(ctx)) espera.comecar(true);
     }
 
     void criarRede() { criarRede(freqPedida); }

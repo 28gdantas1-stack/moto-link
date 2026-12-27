@@ -362,6 +362,7 @@ final class Rede {
 
     private void conectarP2p(final WifiP2pDevice d) {
         conectandoP2p = true;
+        ouv.achouPeloWifi("wifi");
         h.removeCallbacks(rodadaNm);
         log("Achei o painel: " + d.deviceName + " (" + d.deviceAddress + "). Pedindo para conectar pelo Wi-Fi Direct…");
         ouv.estado("Conectando ao painel…", false);
@@ -415,7 +416,7 @@ final class Rede {
     private volatile boolean modoHotspot, achouIp;
 
     /** IP do celular no hotspot, ou null se o hotspot estiver desligado. */
-    private String ipDoHotspot() {
+    String ipDoHotspot() {
         boolean estacao = false;      // Wi-Fi do celular conectado numa rede (aí o wlan0 é dessa rede, não do hotspot)
         try {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -455,6 +456,7 @@ final class Rede {
                 String ip = sondar(meuIp);
                 if (ip != null && buscandoPainel) {
                     achouIp = true;
+                    ouv.achouPeloWifi("hotspot");
                     log("★ Achei o painel no hotspot: " + ip);
                     ouv.estado("Painel no hotspot ✓ conversando com ele…", true);
                     ouv.painelNaRede(ip);
@@ -526,6 +528,50 @@ final class Rede {
             log("! Não achei o IP do painel na rede Wi-Fi Direct.");
             ouv.estado("Não achei o painel na rede (envie o log)", false);
         }}, "procura-ip").start();
+    }
+
+    /** Outra busca (Bluetooth) achou o painel: para de procurar pelo Wi-Fi Direct e pelo hotspot. */
+    void pararBuscaWifi() {
+        if (buscandoPainel) log("  (parei a busca pelo Wi-Fi)");
+        pararNm();
+    }
+
+    /** Hora (System.currentTimeMillis) da última resposta do painel no canal P2C; 0 se ainda não respondeu. */
+    long ultimoSinal() { return ultimaRespostaP2C; }
+
+    interface Visto { void painel(boolean viu, String nome); }
+
+    /**
+     * Espera da conexão automática: uma busca curta (8 s) na lista de aparelhos Wi-Fi Direct, para ver se um
+     * painel de QR code ("ZT…" ou o último usado) ligou. Não conecta em nada.
+     */
+    void espiarWifiDirect(final Visto cb) {
+        if (p2p == null || canal == null || buscandoPainel) { cb.painel(false, null); return; }
+        WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
+        if (wm != null && !wm.isWifiEnabled()) { cb.painel(false, null); return; }
+        android.content.SharedPreferences q = ctx.getSharedPreferences("painel_nm", Context.MODE_PRIVATE);
+        final String nomeQr = q.getString("nome", null), macQr = q.getString("mac", null), ultimoMac = q.getString("ultimoMac", null);
+        try {
+            p2p.discoverPeers(canal, null);
+        } catch (Exception e) { cb.painel(false, null); return; }
+        h.postDelayed(new Runnable() { @Override public void run() {
+            try {
+                p2p.requestPeers(canal, new WifiP2pManager.PeerListListener() {
+                    @Override public void onPeersAvailable(android.net.wifi.p2p.WifiP2pDeviceList lista) {
+                        try { p2p.stopPeerDiscovery(canal, null); } catch (Exception ignored) {}
+                        if (lista != null) for (WifiP2pDevice d : lista.getDeviceList()) {
+                            String n = d.deviceName == null ? "" : d.deviceName;
+                            boolean eh = n.toUpperCase(java.util.Locale.ROOT).startsWith("ZT")
+                                    || (nomeQr != null && n.equalsIgnoreCase(nomeQr))
+                                    || (macQr != null && macQr.equalsIgnoreCase(d.deviceAddress))
+                                    || (ultimoMac != null && ultimoMac.equalsIgnoreCase(d.deviceAddress));
+                            if (eh) { cb.painel(true, n); return; }
+                        }
+                        cb.painel(false, null);
+                    }
+                });
+            } catch (Exception e) { cb.painel(false, null); }
+        }}, 8000);
     }
 
     private void pararNm() {
