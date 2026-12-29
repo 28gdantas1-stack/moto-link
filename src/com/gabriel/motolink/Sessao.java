@@ -534,6 +534,20 @@ final class Sessao implements Painel.Ouvinte {
         if (estava && Espera.ligada(ctx)) espera.comecar(true);
     }
 
+    /**
+     * Botão Desligar: para tudo e o app sai do segundo plano. Desliga também a conexão automática, para ele
+     * não voltar sozinho (nem depois de reiniciar o celular) até a pessoa ligar de novo.
+     */
+    void desligarTudo() {
+        encerrar();
+        espera.parar();
+        Espera.ligar(ctx, false);
+        Servico.desligar(ctx);
+        bolha.esconder();
+        estado("Desligado", false);
+        log("Moto Link desligado pelo botão (conexão automática desligada).");
+    }
+
     void criarRede() { criarRede(freqPedida); }
 
     private void criarRede(int frequencia) {

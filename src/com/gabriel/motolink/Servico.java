@@ -46,6 +46,11 @@ public class Servico extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "desligar".equals(intent.getAction())) {      // botão Desligar da notificação
+            Sessao.de(this).desligarTudo();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         atual = this;
         // intent nulo: o Android recriou o serviço depois de fechar o app; volta a esperar a moto
         boolean espera = intent == null || intent.getBooleanExtra("espera", false);
@@ -76,6 +81,9 @@ public class Servico extends Service {
                 .setContentText(espera ? "Esperando a moto ligar para conectar sozinho" : "Conectado ao painel da moto")
                 .setContentIntent(pi)
                 .setOngoing(true)
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_power_off, "Desligar o Moto Link",
+                        PendingIntent.getService(this, 1, new Intent(this, Servico.class).setAction("desligar"),
+                                PendingIntent.FLAG_IMMUTABLE)).build())
                 .build();
         Sessao ss = Sessao.de(this);
         try {

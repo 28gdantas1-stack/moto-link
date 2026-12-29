@@ -206,8 +206,19 @@ public class MainActivity extends Activity implements Sessao.Tela {
             }
         });
         linkAuto.setGravity(Gravity.CENTER);
+        TextView btDesligar = Estilo.link(this, "⏻  Desligar o Moto Link", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sessao.desligarTudo();
+                toastLongo("Moto Link desligado: não fica mais rodando em segundo plano. "
+                        + "Para usar de novo, abra o app e toque em Conectar à moto.");
+                finishAndRemoveTask();
+            }
+        });
+        btDesligar.setGravity(Gravity.CENTER);
+        btDesligar.setTextColor(Estilo.TEXTO3);
         if (Variante.TIPO != 0) linkAuto.setVisibility(View.GONE);
-        col.addView(linkAuto, margem(0, 12));
+        col.addView(linkAuto, margem(0, 4));
+        col.addView(btDesligar, margem(0, 12));
         stAA.setClickable(true);
         stAA.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
