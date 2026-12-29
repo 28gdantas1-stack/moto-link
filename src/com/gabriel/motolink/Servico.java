@@ -81,7 +81,7 @@ public class Servico extends Service {
                 .setContentText(espera ? "Esperando a moto ligar para conectar sozinho" : "Conectado ao painel da moto")
                 .setContentIntent(pi)
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_power_off, "Desligar o Moto Link",
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_lock_power_off, "Fechar aplicativo",
                         PendingIntent.getService(this, 1, new Intent(this, Servico.class).setAction("desligar"),
                                 PendingIntent.FLAG_IMMUTABLE)).build())
                 .build();

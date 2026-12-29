@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -206,19 +207,17 @@ public class MainActivity extends Activity implements Sessao.Tela {
             }
         });
         linkAuto.setGravity(Gravity.CENTER);
-        TextView btDesligar = Estilo.link(this, "⏻  Desligar o Moto Link", new View.OnClickListener() {
+        TextView btFechar = Estilo.botao(this, "Fechar aplicativo", true, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 sessao.desligarTudo();
-                toastLongo("Moto Link desligado: não fica mais rodando em segundo plano. "
+                toastLongo("Moto Link fechado: não fica mais rodando em segundo plano. "
                         + "Para usar de novo, abra o app e toque em Conectar à moto.");
                 finishAndRemoveTask();
             }
         });
-        btDesligar.setGravity(Gravity.CENTER);
-        btDesligar.setTextColor(Estilo.TEXTO3);
+        Estilo.corDoBotao(btFechar, Estilo.VERMELHO, Color.WHITE);
         if (Variante.TIPO != 0) linkAuto.setVisibility(View.GONE);
-        col.addView(linkAuto, margem(0, 4));
-        col.addView(btDesligar, margem(0, 12));
+        col.addView(linkAuto, margem(0, 12));
         stAA.setClickable(true);
         stAA.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -348,6 +347,9 @@ public class MainActivity extends Activity implements Sessao.Tela {
         rodape.setGravity(Gravity.CENTER);
         rodape.setPadding(0, dp(24), 0, 0);
         col.addView(rodape);
+
+        // ---- fechar aplicativo: lá embaixo, longe do Conectar, para ninguém tocar sem querer
+        col.addView(btFechar, margem(32, 8));
 
         setContentView(rolar);
     }
