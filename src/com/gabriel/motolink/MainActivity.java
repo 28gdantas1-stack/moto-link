@@ -380,11 +380,15 @@ public class MainActivity extends Activity implements Sessao.Tela {
                 "O app do Google que desenha o mapa e a música.", "Instalar", new View.OnClickListener() {
             @Override public void onClick(View v) { instalarAA(); }
         });
-        pDev = new Estilo.Passo(this, 5, "Modo desenvolvedor do Android Auto",
-                "Abra, role até o fim e toque 10 vezes em \"Versão\". Confirme o aviso.", "Abrir", new View.OnClickListener() {
+        pDev = new Estilo.Passo(this, 5, "Modo desenvolvedor e servidor do Android Auto",
+                "1. Toque em Abrir, role até o fim e toque 10 vezes em \"Versão\". Confirme o aviso.\n"
+                + "2. Ainda nessa tela, toque nos 3 pontinhos ⋮ (no alto, à direita) → \"Iniciar servidor da unidade principal\".\n"
+                + "O servidor desliga quando o celular reinicia: aí o " + Variante.NOME + " avisa e é só repetir o item 2.",
+                "Abrir", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (AndroidAuto.abrirConfigDoAA(MainActivity.this))
-                    toastLongo("Role até o fim e toque 10 vezes em \"Versão\". Depois volte para o " + Variante.NOME + ".");
+                    toastLongo("Role até o fim e toque 10 vezes em \"Versão\". Depois toque em ⋮ (no alto, à direita) → "
+                            + "\"Iniciar servidor da unidade principal\" e volte para o " + Variante.NOME + ".");
                 else toastLongo("Não consegui abrir o Android Auto. Ele está instalado?");
             }
         });
@@ -559,7 +563,11 @@ public class MainActivity extends Activity implements Sessao.Tela {
         for (String p : PACOTES_CARBIT) carbitInstalado |= instalado(p);
     }
 
-    private boolean devFeito() { return guia.getBoolean("devOk", false) || guia.getBoolean("aaOk", false); }
+    private boolean devFeito() {
+        if (Boolean.TRUE.equals(servidorAA) && !guia.getBoolean("devOk", false))   // servidor ligado = passo 5 feito
+            guia.edit().putBoolean("devOk", true).apply();
+        return guia.getBoolean("devOk", false) || guia.getBoolean("aaOk", false);
+    }
 
     private void atualizarGuia() {
         boolean perm = temPermissoes(), bt = Variante.NM || bluetoothLigado(), wifi = wifiLigado();
