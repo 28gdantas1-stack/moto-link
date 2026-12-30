@@ -871,11 +871,17 @@ final class Rede {
         if (!apresentando.compareAndSet(false, true)) { log("  (já estou me apresentando ao painel)"); return; }
         new Thread(new Runnable() { @Override public void run() {
             try {
-                for (int t = 1; t <= 6; t++) {
+                // Com a conexão automática o app chega a entrar no Wi-Fi do painel enquanto ele ainda está ligando:
+                // a rede já existe, mas a porta 10930 só abre alguns segundos depois (ECONNREFUSED). Insiste por até 45 s.
+                long limite = System.currentTimeMillis() + 45_000;
+                int t = 0;
+                while (System.currentTimeMillis() < limite) {
+                    t++;
                     if (tentarApresentar(ip, t)) return;
-                    try { Thread.sleep(700); } catch (InterruptedException ignored) {}
+                    if (t == 6) log("  O painel ainda não abriu a porta 10930 (pode estar terminando de ligar). Continuo tentando por até 45 s…");
+                    try { Thread.sleep(t < 6 ? 700 : 1500); } catch (InterruptedException ignored) {}
                 }
-                log("! O painel não aceitou a apresentação na porta 10930 depois de 6 tentativas.");
+                log("! O painel não aceitou a apresentação na porta 10930 depois de " + t + " tentativas (45 s).");
             } finally {
                 apresentando.set(false);
             }
